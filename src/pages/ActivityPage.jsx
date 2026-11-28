@@ -19,16 +19,17 @@ import {
 import { formatDateID, getTodayDateString } from '../utils/dateHelper';
 import ConfirmModal from '../components/ConfirmModal';
 
-const DEFAULT_PLANTS = ['Plant 3', 'Plant 1', 'Plant 2', 'Head Office'];
+const DEFAULT_PLANTS = ['Plant 3', 'Plant 1', 'Plant 2', 'Plant 3A'];
 const DEFAULT_DEPARTMENTS = [
-  'Production',
+  'Office',
+  'Injection Out',
+  'FGWH In',
+  'FGWH Out',
   'Delivery',
-  'Warehouse',
-  'PPIC',
-  'Quality',
+  'Exim',
   'Maintenance',
-  'HRGA',
-  'Accounting',
+  'QC Out',
+  'QC Line',
 ];
 const DEFAULT_CATEGORIES = [
   'Printer',
@@ -85,7 +86,7 @@ function createEmptyActivityForm() {
     tanggal: today,
     hari: getDayNameID(today),
     plant: 'Plant 3',
-    departemen: 'Production',
+    departemen: 'Office',
     kategori: 'Hardware',
     pelapor: '',
     deskripsi: '',

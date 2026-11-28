@@ -113,9 +113,14 @@ export default function PayrollPage({
         const calc = calculateOvertimeEntry(item, gp);
         const periodInfo = getPayPeriodInfo(item.tanggal);
         const tanggalCair = getPayoutDateString(item.tanggal);
+        const jamSetara = Number(
+          Number(calc?.jamBobot ?? calc?.jamSetara ?? calc?.setaraJam ?? 0).toFixed(2)
+        );
+
         return {
           ...item,
           ...calc,
+          jamSetara,
           periodCode: periodInfo.code,
           periodLabel: periodInfo.label,
           tanggal_cair: tanggalCair,
@@ -302,7 +307,9 @@ export default function PayrollPage({
             {formatRupiah(gapokBersih)}
           </p>
           <p className="text-[11px] text-slate-500 mt-1">
-            Gapok <span className="font-mono">{formatRupiah(gp)}</span> - BPJS <span className="font-mono">{bpjsRate}%</span> | Upah/jam <span className="font-mono">{formatRupiah(hourlyRate)}</span>
+            Gapok <span className="font-mono">{formatRupiah(gp)}</span> - BPJS{' '}
+            <span className="font-mono">{bpjsRate}%</span> | Upah/jam{' '}
+            <span className="font-mono">{formatRupiah(hourlyRate)}</span>
           </p>
         </div>
 
@@ -315,13 +322,16 @@ export default function PayrollPage({
             {formatRupiah(summary.totalUpahLembur)}
           </p>
           <p className="text-[11px] text-slate-500 mt-1">
-            <span className="font-mono">{summary.totalJamAsli}</span> jam (<span className="font-mono">{summary.totalJamSetara}</span>x setara) | Tgl 20: <span className="font-mono">{formatRupiah(summary.cairTgl20)}</span> / Tgl 5: <span className="font-mono">{formatRupiah(summary.cairTgl5)}</span>
+            <span className="font-mono">{summary.totalJamAsli}</span> jam (
+            <span className="font-mono">{summary.totalJamSetara}</span>x setara) | Tgl 20:{' '}
+            <span className="font-mono">{formatRupiah(summary.cairTgl20)}</span> / Tgl 5:{' '}
+            <span className="font-mono">{formatRupiah(summary.cairTgl5)}</span>
           </p>
         </div>
 
         <div className="bg-white border border-slate-300 border-t-4 border-t-amber-500 rounded-xl p-4">
           <div className="flex items-center justify-between text-[11px] font-mono font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
-            <span>Potongan BPJS (<span className="font-mono">{bpjsRate}%</span>)</span>
+            <span>Potongan BPJS ({bpjsRate}%)</span>
             <ShieldMinus className="w-4 h-4 text-rose-600" />
           </div>
           <p className="text-xl font-mono font-bold text-rose-700">
