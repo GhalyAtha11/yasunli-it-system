@@ -83,7 +83,7 @@ function createEmptyAttendanceForm() {
     pulangHh: '00',
     pulangMm: '00',
     lembur_jam: '0',
-    is_holiday: false,
+    tanggal_merah: false,
     keterangan: '',
   };
 }
@@ -206,7 +206,7 @@ export default function AttendancePage({ userId, userEmail = '', onDataChange })
         jam_masuk: jamMasuk,
         jam_pulang: jamPulang,
         lembur_jam: lemburNum,
-        is_holiday: Boolean(form.is_holiday),
+        tanggal_merah: Boolean(form.tanggal_merah),
         keterangan: form.keterangan.trim(),
       };
 
@@ -245,7 +245,7 @@ export default function AttendancePage({ userId, userEmail = '', onDataChange })
       pulangHh: outParts.hh,
       pulangMm: outParts.mm,
       lembur_jam: String(item.lembur_jam ?? 0),
-      is_holiday: Boolean(item.is_holiday),
+      tanggal_merah: Boolean(item.tanggal_merah),
       keterangan: item.keterangan || '',
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -289,7 +289,7 @@ export default function AttendancePage({ userId, userEmail = '', onDataChange })
             <td>${r.shift || '-'}</td>
             <td>${r.jam_masuk || '00:00'} - ${r.jam_pulang || '00:00'}</td>
             <td style="text-align:right;">${r.kehadiran === 'Masuk' ? `${Number(r.lembur_jam) || 0} jam` : '0 jam'}</td>
-            <td>${r.is_holiday ? 'Tanggal Merah / Libur' : '-'}</td>
+            <td>${r.tanggal_merah ? 'Tanggal Merah / Libur' : '-'}</td>
             <td>${r.keterangan || '-'}</td>
           </tr>
         `
@@ -542,8 +542,8 @@ export default function AttendancePage({ userId, userEmail = '', onDataChange })
             <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
               <input
                 type="checkbox"
-                checked={form.is_holiday}
-                onChange={(e) => setForm({ ...form, is_holiday: e.target.checked })}
+                checked={form.tanggal_merah}
+                onChange={(e) => setForm({ ...form, tanggal_merah: e.target.checked })}
                 className="w-4 h-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
               />
               <Flag className="w-3.5 h-3.5 text-rose-600" />
@@ -725,7 +725,7 @@ export default function AttendancePage({ userId, userEmail = '', onDataChange })
                           <span className="font-mono font-semibold text-slate-900">
                             {formatDateID(row.tanggal)}
                           </span>
-                          {row.is_holiday && (
+                          {row.tanggal_merah && (
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-rose-50 text-rose-700 border border-rose-200">
                               <Flag className="w-2.5 h-2.5" />
                               <span>LIBUR</span>
