@@ -1,0 +1,864 @@
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import {
+  Plus,
+  Pencil,
+  Trash2,
+  FileDown,
+  Search,
+  Calendar,
+  FolderPlus,
+  X,
+  Loader2,
+} from 'lucide-react';
+import {
+  createActivity,
+  deleteActivity,
+  fetchActivities,
+  updateActivity,
+} from '../services/activityService';
+import { formatDateID, getTodayDateString } from '../utils/dateHelper';
+import ConfirmModal from '../components/ConfirmModal';
+
+const DEFAULT_PLANTS = ['Plant 3', 'Plant 1', 'Plant 2', 'Head Office'];
+const DEFAULT_DEPARTMENTS = [
+  'Production',
+  'Delivery',
+  'Warehouse',
+  'PPIC',
+  'Quality',
+  'Maintenance',
+  'HRGA',
+  'Accounting',
+];
+const DEFAULT_CATEGORIES = [
+  'Printer',
+  'Hardware',
+  'Software',
+  'Jaringan / LAN',
+  'CCTV',
+  'Scanner / Barcode',
+  'Email / Akun',
+  'Lainnya',
+];
+
+const MONTH_OPTIONS = [
+  { value: '01', label: 'Januari' },
+  { value: '02', label: 'Februari' },
+  { value: '03', label: 'Maret' },
+  { value: '04', label: 'April' },
+  { value: '05', label: 'Mei' },
+  { value: '06', label: 'Juni' },
+  { value: '07', label: 'Juli' },
+  { value: '08', label: 'Agustus' },
+  { value: '09', label: 'September' },
+  { value: '10', label: 'Oktober' },
+  { value: '11', label: 'November' },
+  { value: '12', label: 'Desember' },
+];
+
+const DAY_NAMES_ID = [
+  'Minggu',
+  'Senin',
+  'Selasa',
+  'Rabu',
+  'Kamis',
+  'Jumat',
+  'Sabtu',
+];
+
+function getDayNameID(dateStr) {
+  if (!dateStr) return '';
+  const parts = String(dateStr).split('-');
+  if (parts.length === 3) {
+    const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+    if (!Number.isNaN(dt.getTime())) {
+      return DAY_NAMES_ID[dt.getDay()] || '';
+    }
+  }
+  const fallback = new Date(dateStr);
+  return Number.isNaN(fallback.getTime()) ? '' : DAY_NAMES_ID[fallback.getDay()] || '';
+}
+
+function createEmptyActivityForm() {
+  const today = getTodayDateString();
+  return {
+    tanggal: today,
+    hari: getDayNameID(today),
+    plant: 'Plant 3',
+    departemen: 'Production',
+    kategori: 'Hardware',
+    pelapor: '',
+    deskripsi: '',
+    tindakan: '',
+  };
+}
+
+export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
+  const todayStr = getTodayDateString();
+  const [todayYear, todayMonth] = todayStr.split('-');
+
+  const [activities, setActivities] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [form, setForm] = useState(createEmptyActivityForm);
+
+  const [customDepartments, setCustomDepartments] = useState([]);
+  const [customCategories, setCustomCategories] = useState([]);
+  const [addingDept, setAddingDept] = useState(false);
+  const [newDeptName, setNewDeptName] = useState('');
+  const [addingCat, setAddingCat] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+
+  const [filterMode, setFilterMode] = useState('month');
+  const [selectedMonth, setSelectedMonth] = useState(todayMonth || '11');
+  const [selectedYear, setSelectedYear] = useState(todayYear || '2026');
+  const [startDate, setStartDate] = useState(`${todayYear}-${todayMonth}-01`);
+  const [endDate, setEndDate] = useState(todayStr);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const [alert, setAlert] = useState({ type: '', text: '' });
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const loadActivities = useCallback(async () => {
+    if (!userId) return;
+    setLoading(true);
+    try {
+      const data = await fetchActivities(userId);
+      setActivities(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setAlert({
+        type: 'error',
+        text: err.message || 'Gagal memuat riwayat aktivitas.',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    loadActivities();
+  }, [loadActivities]);
+
+  const plantOptions = useMemo(() => {
+    const set = new Set(DEFAULT_PLANTS);
+    if (form.plant) set.add(form.plant);
+    activities.forEach((a) => {
+      if (a.plant) set.add(a.plant);
+    });
+    return Array.from(set);
+  }, [activities, form.plant]);
+
+  const departmentOptions = useMemo(() => {
+    const set = new Set([...DEFAULT_DEPARTMENTS, ...customDepartments]);
+    if (form.departemen) set.add(form.departemen);
+    activities.forEach((a) => {
+      if (a.departemen) set.add(a.departemen);
+    });
+    return Array.from(set);
+  }, [activities, customDepartments, form.departemen]);
+
+  const categoryOptions = useMemo(() => {
+    const set = new Set([...DEFAULT_CATEGORIES, ...customCategories]);
+    if (form.kategori) set.add(form.kategori);
+    activities.forEach((a) => {
+      if (a.kategori) set.add(a.kategori);
+    });
+    return Array.from(set);
+  }, [activities, customCategories, form.kategori]);
+
+  const yearOptions = useMemo(() => {
+    const years = new Set([Number(todayYear) || 2026]);
+    activities.forEach((a) => {
+      const y = Number(String(a.tanggal || '').slice(0, 4));
+      if (y) years.add(y);
+    });
+    return Array.from(years).sort((a, b) => b - a);
+  }, [activities, todayYear]);
+
+  const filteredActivities = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return activities.filter((item) => {
+      const tgl = String(item.tanggal || '');
+      if (filterMode === 'month') {
+        if (!tgl.startsWith(`${selectedYear}-${selectedMonth}`)) return false;
+      } else if (filterMode === 'year') {
+        if (!tgl.startsWith(`${selectedYear}-`)) return false;
+      } else if (filterMode === 'custom') {
+        if (startDate && tgl < startDate) return false;
+        if (endDate && tgl > endDate) return false;
+      }
+
+      if (!q) return true;
+      return (
+        (item.pelapor || '').toLowerCase().includes(q) ||
+        (item.departemen || '').toLowerCase().includes(q) ||
+        (item.kategori || '').toLowerCase().includes(q) ||
+        (item.plant || '').toLowerCase().includes(q) ||
+        (item.deskripsi || '').toLowerCase().includes(q) ||
+        (item.tindakan || '').toLowerCase().includes(q)
+      );
+    });
+  }, [
+    activities,
+    filterMode,
+    selectedYear,
+    selectedMonth,
+    startDate,
+    endDate,
+    searchQuery,
+  ]);
+
+  const handleDateChange = (nextDate) => {
+    setForm((prev) => ({
+      ...prev,
+      tanggal: nextDate,
+      hari: getDayNameID(nextDate),
+    }));
+  };
+
+  const handleAddDepartment = () => {
+    const val = newDeptName.trim();
+    if (!val) return;
+    setCustomDepartments((prev) => (prev.includes(val) ? prev : [...prev, val]));
+    setForm((prev) => ({ ...prev, departemen: val }));
+    setNewDeptName('');
+    setAddingDept(false);
+  };
+
+  const handleAddCategory = () => {
+    const val = newCatName.trim();
+    if (!val) return;
+    setCustomCategories((prev) => (prev.includes(val) ? prev : [...prev, val]));
+    setForm((prev) => ({ ...prev, kategori: val }));
+    setNewCatName('');
+    setAddingCat(false);
+  };
+
+  const resetForm = () => {
+    setEditingId(null);
+    setForm(createEmptyActivityForm());
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setAlert({ type: '', text: '' });
+
+    if (!form.tanggal) {
+      setAlert({ type: 'error', text: 'Tanggal aktivitas wajib diisi.' });
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const payload = {
+        tanggal: form.tanggal,
+        hari: form.hari || getDayNameID(form.tanggal),
+        plant: form.plant || 'Plant 3',
+        departemen: form.departemen || 'Production',
+        kategori: form.kategori || 'Hardware',
+        pelapor: form.pelapor.trim(),
+        deskripsi: form.deskripsi.trim(),
+        tindakan: form.tindakan.trim(),
+      };
+
+      if (editingId) {
+        await updateActivity(editingId, userId, payload);
+        setAlert({ type: 'success', text: 'Aktivitas berhasil diperbarui.' });
+      } else {
+        await createActivity(userId, payload);
+        setAlert({ type: 'success', text: 'Aktivitas baru berhasil disimpan.' });
+      }
+
+      resetForm();
+      await loadActivities();
+      if (onDataChange) onDataChange();
+    } catch (err) {
+      setAlert({
+        type: 'error',
+        text: err.message || 'Gagal menyimpan aktivitas.',
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleEdit = (item) => {
+    setEditingId(item.id);
+    setForm({
+      tanggal: item.tanggal || getTodayDateString(),
+      hari: item.hari || getDayNameID(item.tanggal || getTodayDateString()),
+      plant: item.plant || 'Plant 3',
+      departemen: item.departemen || 'Production',
+      kategori: item.kategori || 'Hardware',
+      pelapor: item.pelapor || '',
+      deskripsi: item.deskripsi || '',
+      tindakan: item.tindakan || '',
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const executeDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await deleteActivity(deleteTarget.id, userId);
+      if (editingId === deleteTarget.id) resetForm();
+      setAlert({ type: 'success', text: 'Aktivitas berhasil dihapus.' });
+      setDeleteTarget(null);
+      await loadActivities();
+      if (onDataChange) onDataChange();
+    } catch (err) {
+      setAlert({
+        type: 'error',
+        text: err.message || 'Gagal menghapus aktivitas.',
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleExportPdf = () => {
+    const periodText =
+      filterMode === 'month'
+        ? `Bulan ${selectedMonth}/${selectedYear}`
+        : filterMode === 'year'
+        ? `Tahun ${selectedYear}`
+        : `${startDate || '-'} s/d ${endDate || '-'}`;
+
+    const rowsHtml = filteredActivities
+      .map(
+        (item, idx) => `
+          <tr>
+            <td>${idx + 1}</td>
+            <td>${formatDateID(item.tanggal)}<br/><small>${item.hari || '-'}</small></td>
+            <td>${item.plant || '-'}</td>
+            <td>${item.departemen || '-'}</td>
+            <td>${item.kategori || '-'}</td>
+            <td>${item.pelapor || '-'}</td>
+            <td>
+              <strong>${item.deskripsi || '-'}</strong>
+              ${item.tindakan ? `<br/><small>Tindakan: ${item.tindakan}</small>` : ''}
+            </td>
+          </tr>
+        `
+      )
+      .join('');
+
+    const html = `
+      <!doctype html>
+      <html>
+        <head>
+          <meta charset="utf-8" />
+          <title>Laporan Aktivitas IT - Plant 3</title>
+          <style>
+            body { font-family: Arial, sans-serif; padding: 24px; color: #0f172a; font-size: 12px; }
+            h1 { font-size: 18px; margin: 0 0 4px; }
+            .meta { color: #475569; font-size: 11px; margin-bottom: 14px; }
+            table { width: 100%; border-collapse: collapse; }
+            th, td { border: 1px solid #cbd5e1; padding: 7px 8px; text-align: left; vertical-align: top; }
+            th { background: #f1f5f9; font-size: 11px; }
+            small { color: #64748b; }
+          </style>
+        </head>
+        <body>
+          <h1>Laporan Aktivitas Harian IT Support</h1>
+          <div class="meta">
+            PT Yasunli Abadi Utama Plastik / Plant 3 | Periode: ${periodText} | Operator: ${userEmail || '-'}
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>No</th>
+                <th>Tanggal & Hari</th>
+                <th>Plant</th>
+                <th>Departemen</th>
+                <th>Kategori</th>
+                <th>Pelapor</th>
+                <th>Deskripsi & Tindakan</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                rowsHtml ||
+                '<tr><td colspan="7" style="text-align:center;">Tidak ada data aktivitas pada periode ini.</td></tr>'
+              }
+            </tbody>
+          </table>
+        </body>
+      </html>
+    `;
+
+    const win = window.open('', '_blank', 'width=960,height=700');
+    if (!win) return;
+    win.document.write(html);
+    win.document.close();
+    win.focus();
+    setTimeout(() => win.print(), 250);
+  };
+
+  return (
+    <div className="space-y-5">
+      {alert.text && (
+        <div
+          className={`text-xs rounded-lg px-4 py-3 border flex items-center justify-between ${
+            alert.type === 'error'
+              ? 'bg-rose-50 text-rose-800 border-rose-300'
+              : 'bg-emerald-50 text-emerald-800 border-emerald-300'
+          }`}
+        >
+          <span>{alert.text}</span>
+          <button
+            type="button"
+            onClick={() => setAlert({ type: '', text: '' })}
+            className="text-current opacity-70 hover:opacity-100 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Form Catat Aktivitas */}
+      <div className="bg-white border border-slate-300 rounded-xl p-5 sm:p-6">
+        <div className="flex items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-200">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-900 text-teal-400">
+                ACTIVITY-LOG
+              </span>
+              <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                {editingId ? 'Edit Aktivitas' : 'Catat Aktivitas Baru'}
+              </h2>
+            </div>
+            <p className="text-xs text-slate-500 mt-1">
+              Tanggal & hari otomatis terisi hari ini, namun dapat diubah ke tanggal sebelumnya.
+            </p>
+          </div>
+
+          {editingId && (
+            <button
+              type="button"
+              onClick={resetForm}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-slate-100 border border-slate-300 px-3 py-1.5 rounded-lg cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Batal Edit</span>
+            </button>
+          )}
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Tanggal
+              </label>
+              <input
+                type="date"
+                required
+                value={form.tanggal}
+                onChange={(e) => handleDateChange(e.target.value)}
+                className="w-full px-3.5 py-2 text-xs sm:text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Hari
+              </label>
+              <input
+                type="text"
+                readOnly
+                value={form.hari}
+                className="w-full px-3.5 py-2 text-xs sm:text-sm font-medium bg-slate-50 text-slate-700 border border-slate-200 rounded-lg"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Plant
+              </label>
+              <select
+                value={form.plant}
+                onChange={(e) => setForm({ ...form, plant: e.target.value })}
+                className="w-full px-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+              >
+                {plantOptions.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-slate-700">
+                  Departemen / Divisi
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setAddingDept((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-900 cursor-pointer"
+                >
+                  <FolderPlus className="w-3.5 h-3.5" />
+                  <span>Tambah Divisi</span>
+                </button>
+              </div>
+              <select
+                value={form.departemen}
+                onChange={(e) => setForm({ ...form, departemen: e.target.value })}
+                className="w-full px-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+              >
+                {departmentOptions.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+              {addingDept && (
+                <div className="mt-2 flex gap-2">
+                  <input
+                    type="text"
+                    value={newDeptName}
+                    onChange={(e) => setNewDeptName(e.target.value)}
+                    placeholder="Nama divisi baru..."
+                    className="flex-1 px-3 py-1.5 text-xs border border-teal-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddDepartment}
+                    className="px-3 py-1.5 text-xs font-semibold bg-teal-700 text-white rounded-lg hover:bg-teal-800 cursor-pointer"
+                  >
+                    Pakai
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-slate-700">
+                  Kategori Masalah
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setAddingCat((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-900 cursor-pointer"
+                >
+                  <FolderPlus className="w-3.5 h-3.5" />
+                  <span>Tambah Kategori</span>
+                </button>
+              </div>
+              <select
+                value={form.kategori}
+                onChange={(e) => setForm({ ...form, kategori: e.target.value })}
+                className="w-full px-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+              >
+                {categoryOptions.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              {addingCat && (
+                <div className="mt-2 flex gap-2">
+                  <input
+                    type="text"
+                    value={newCatName}
+                    onChange={(e) => setNewCatName(e.target.value)}
+                    placeholder="Nama kategori baru..."
+                    className="flex-1 px-3 py-1.5 text-xs border border-teal-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCategory}
+                    className="px-3 py-1.5 text-xs font-semibold bg-teal-700 text-white rounded-lg hover:bg-teal-800 cursor-pointer"
+                  >
+                    Pakai
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Nama Pelapor
+            </label>
+            <input
+              type="text"
+              value={form.pelapor}
+              onChange={(e) => setForm({ ...form, pelapor: e.target.value })}
+              placeholder="Contoh: Pak Budi (Line Injection 4)"
+              className="w-full px-3.5 py-2 text-xs sm:text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Deskripsi Masalah
+              </label>
+              <textarea
+                rows={3}
+                value={form.deskripsi}
+                onChange={(e) => setForm({ ...form, deskripsi: e.target.value })}
+                placeholder="Jelaskan kendala yang terjadi..."
+                className="w-full px-3.5 py-2 text-xs sm:text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Tindakan
+              </label>
+              <textarea
+                rows={3}
+                value={form.tindakan}
+                onChange={(e) => setForm({ ...form, tindakan: e.target.value })}
+                placeholder="Jelaskan langkah perbaikan / solusi yang dilakukan..."
+                className="w-full px-3.5 py-2 text-xs sm:text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-teal-700 hover:bg-teal-800 disabled:bg-teal-500 text-white text-xs font-semibold rounded-lg transition cursor-pointer"
+            >
+              {submitting ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Plus className="w-4 h-4" />
+              )}
+              <span>{editingId ? 'Update Aktivitas' : 'Simpan Aktivitas'}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Riwayat Inputan */}
+      <div className="bg-white border border-slate-300 rounded-xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200">
+          <div>
+            <h2 className="text-sm sm:text-base font-bold text-slate-900">
+              Riwayat Inputan (<span className="font-mono">{filteredActivities.length}</span>)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Filter berdasarkan Bulan, Tahun, atau rentang tanggal Custom.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleExportPdf}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg transition cursor-pointer self-start sm:self-auto"
+          >
+            <FileDown className="w-4 h-4" />
+            <span>Export PDF</span>
+          </button>
+        </div>
+
+        <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 flex flex-wrap items-center gap-2.5">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 mr-1">
+            <Calendar className="w-4 h-4 text-teal-700" />
+            <span>Filter:</span>
+          </span>
+
+          {[
+            { id: 'month', label: 'Bulan' },
+            { id: 'year', label: 'Tahun' },
+            { id: 'custom', label: 'Custom' },
+          ].map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setFilterMode(m.id)}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+                filterMode === m.id
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-100'
+              }`}
+            >
+              {m.label}
+            </button>
+          ))}
+
+          {filterMode === 'month' && (
+            <>
+              <select
+                value={selectedMonth}
+                onChange={(e) => setSelectedMonth(e.target.value)}
+                className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-md"
+              >
+                {MONTH_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(e.target.value)}
+                className="px-2.5 py-1.5 font-mono text-xs font-medium bg-white border border-slate-300 rounded-md"
+              >
+                {yearOptions.map((y) => (
+                  <option key={y} value={String(y)}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+
+          {filterMode === 'year' && (
+            <select
+              value={selectedYear}
+              onChange={(e) => setSelectedYear(e.target.value)}
+              className="px-2.5 py-1.5 font-mono text-xs font-medium bg-white border border-slate-300 rounded-md"
+            >
+              {yearOptions.map((y) => (
+                <option key={y} value={String(y)}>
+                  {y}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {filterMode === 'custom' && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="px-2.5 py-1.5 font-mono bg-white border border-slate-300 rounded-md"
+              />
+              <span className="text-slate-400 font-mono">s/d</span>
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="px-2.5 py-1.5 font-mono bg-white border border-slate-300 rounded-md"
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Cari pelapor, departemen, kategori, plant, deskripsi, atau tindakan..."
+            className="w-full pl-9 pr-3.5 py-2 text-xs sm:text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+          />
+        </div>
+
+        {loading ? (
+          <div className="py-10 text-center font-mono text-xs text-slate-500">
+            MEMUAT RIWAYAT AKTIVITAS...
+          </div>
+        ) : filteredActivities.length === 0 ? (
+          <div className="py-10 text-center text-xs text-slate-500 bg-slate-50 rounded-lg border border-dashed border-slate-300">
+            Belum ada data aktivitas pada periode atau pencarian ini.
+          </div>
+        ) : (
+          <div className="overflow-x-auto border border-slate-200 rounded-lg">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-100 border-b border-slate-200 font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-600">
+                  <th className="py-2.5 px-3">Tanggal & Hari</th>
+                  <th className="py-2.5 px-3">Plant</th>
+                  <th className="py-2.5 px-3">Departemen</th>
+                  <th className="py-2.5 px-3">Kategori</th>
+                  <th className="py-2.5 px-3">Pelapor</th>
+                  <th className="py-2.5 px-3">Deskripsi & Tindakan</th>
+                  <th className="py-2.5 px-3 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {filteredActivities.map((item) => (
+                  <tr key={item.id} className="hover:bg-slate-50/80 align-top">
+                    <td className="py-2.5 px-3 whitespace-nowrap">
+                      <span className="font-mono font-semibold text-slate-900 block">
+                        {formatDateID(item.tanggal)}
+                      </span>
+                      <span className="text-[11px] text-slate-500">{item.hari || '-'}</span>
+                    </td>
+                    <td className="py-2.5 px-3 whitespace-nowrap">
+                      <span className="px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-teal-50 text-teal-800 border border-teal-200">
+                        {item.plant || '-'}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-800 font-medium whitespace-nowrap">
+                      {item.departemen || '-'}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-800 font-semibold whitespace-nowrap">
+                      {item.kategori || '-'}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                      {item.pelapor || '-'}
+                    </td>
+                    <td className="py-2.5 px-3 min-w-[220px]">
+                      <p className="font-semibold text-slate-900">
+                        {item.deskripsi || '-'}
+                      </p>
+                      {item.tindakan && (
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Tindakan: {item.tindakan}
+                        </p>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleEdit(item)}
+                          title="Edit"
+                          className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 rounded-md transition cursor-pointer"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(item)}
+                          title="Hapus"
+                          className="p-1.5 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded-md transition cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <ConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        title="Hapus Aktivitas?"
+        message="Data aktivitas ini akan dihapus permanen."
+        detail={
+          deleteTarget
+            ? `${formatDateID(deleteTarget.tanggal)} / ${deleteTarget.kategori || '-'} / ${deleteTarget.deskripsi || ''}`
+            : ''
+        }
+        loading={deleting}
+        onConfirm={executeDelete}
+        onCancel={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+      />
+    </div>
+  );
+}
