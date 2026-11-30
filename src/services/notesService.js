@@ -14,12 +14,14 @@ export async function fetchNotes(userId) {
 
 export async function createNote(userId, payload) {
   const nowIso = new Date().toISOString();
+  const judulValue = (payload.judul ?? payload.title ?? '').trim();
+
   const { data, error } = await supabase
     .from('notes')
     .insert([
       {
         user_id: userId,
-        title: payload.title,
+        judul: judulValue,
         category: payload.category || 'Umum',
         content: payload.content || '',
         is_pinned: Boolean(payload.is_pinned),
@@ -35,10 +37,12 @@ export async function createNote(userId, payload) {
 }
 
 export async function updateNote(noteId, userId, payload) {
+  const judulValue = (payload.judul ?? payload.title ?? '').trim();
+
   const { data, error } = await supabase
     .from('notes')
     .update({
-      title: payload.title,
+      judul: judulValue,
       category: payload.category || 'Umum',
       content: payload.content || '',
       is_pinned: Boolean(payload.is_pinned),

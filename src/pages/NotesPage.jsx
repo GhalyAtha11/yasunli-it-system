@@ -30,7 +30,7 @@ const DEFAULT_CATEGORIES = [
 
 function createEmptyNoteForm(defaultCategory = 'Umum') {
   return {
-    title: '',
+    judul: '',
     category: defaultCategory,
     customCategory: '',
     content: '',
@@ -71,7 +71,7 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
     setLoading(true);
     try {
       const data = await fetchNotes(userId);
-      setNotes(data);
+      setNotes(Array.isArray(data) ? data : []);
     } catch (err) {
       setAlert({
         type: 'error',
@@ -103,8 +103,9 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
         selectedCategory === 'Semua' || note.category === selectedCategory;
       if (!matchCat) return false;
       if (!q) return true;
+      const noteTitle = note.judul || note.title || '';
       return (
-        (note.title || '').toLowerCase().includes(q) ||
+        noteTitle.toLowerCase().includes(q) ||
         (note.content || '').toLowerCase().includes(q) ||
         (note.category || '').toLowerCase().includes(q)
       );
@@ -145,7 +146,7 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
         ? form.customCategory.trim() || 'Umum'
         : form.category.trim() || 'Umum';
 
-    if (!form.title.trim()) {
+    if (!form.judul.trim()) {
       setAlert({ type: 'error', text: 'Judul catatan wajib diisi.' });
       return;
     }
@@ -153,7 +154,7 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
     setSubmitting(true);
     try {
       const payload = {
-        title: form.title.trim(),
+        judul: form.judul.trim(),
         category: finalCategory,
         content: form.content,
         is_pinned: form.is_pinned,
@@ -182,7 +183,7 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
   const handleEdit = (note) => {
     setEditingId(note.id);
     setForm({
-      title: note.title || '',
+      judul: note.judul || note.title || '',
       category: note.category || 'Umum',
       customCategory: '',
       content: note.content || '',
@@ -211,7 +212,8 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
   };
 
   const handleCopyContent = async (note) => {
-    const textToCopy = note.content || note.title || '';
+    const noteTitle = note.judul || note.title || '';
+    const textToCopy = note.content || noteTitle;
     if (!textToCopy) return;
     try {
       await navigator.clipboard.writeText(textToCopy);
@@ -350,8 +352,8 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
               <input
                 type="text"
                 required
-                value={form.title}
-                onChange={(e) => setForm({ ...form, title: e.target.value })}
+                value={form.judul}
+                onChange={(e) => setForm({ ...form, judul: e.target.value })}
                 placeholder="Contoh: IP Switch Line 3 / Akun Printer Server / Router"
                 className="w-full px-3.5 py-2 text-xs sm:text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
               />
@@ -486,78 +488,81 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {filteredNotes.map((note) => (
-              <div
-                key={note.id}
-                className="border border-slate-300 rounded-xl p-4 bg-slate-50/50 hover:bg-white transition flex flex-col justify-between gap-3"
-              >
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="px-2.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-teal-50 text-teal-800 border border-teal-200">
-                        {note.category || 'Umum'}
-                      </span>
-                      {note.is_pinned && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                          <Pin className="w-3 h-3" />
-                          <span>PINNED</span>
+            {filteredNotes.map((note) => {
+              const noteTitle = note.judul || note.title || '';
+              return (
+                <div
+                  key={note.id}
+                  className="border border-slate-300 rounded-xl p-4 bg-slate-50/50 hover:bg-white transition flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="px-2.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-teal-50 text-teal-800 border border-teal-200">
+                          {note.category || 'Umum'}
                         </span>
-                      )}
+                        {note.is_pinned && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                            <Pin className="w-3 h-3" />
+                            <span>PINNED</span>
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyContent(note)}
+                          title="Salin isi catatan"
+                          className="p-1.5 text-slate-500 hover:text-teal-700 hover:bg-teal-50 rounded-md transition cursor-pointer"
+                        >
+                          {copiedId === note.id ? (
+                            <Check className="w-4 h-4 text-emerald-700" />
+                          ) : (
+                            <Copy className="w-4 h-4" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleEdit(note)}
+                          title="Edit"
+                          className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 rounded-md transition cursor-pointer"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(note)}
+                          title="Hapus"
+                          className="p-1.5 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded-md transition cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleCopyContent(note)}
-                        title="Salin isi catatan"
-                        className="p-1.5 text-slate-500 hover:text-teal-700 hover:bg-teal-50 rounded-md transition cursor-pointer"
-                      >
-                        {copiedId === note.id ? (
-                          <Check className="w-4 h-4 text-emerald-700" />
-                        ) : (
-                          <Copy className="w-4 h-4" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleEdit(note)}
-                        title="Edit"
-                        className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 rounded-md transition cursor-pointer"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(note)}
-                        title="Hapus"
-                        className="p-1.5 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded-md transition cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
+                    <h3 className="text-sm font-bold text-slate-900">{noteTitle}</h3>
+
+                    {note.content && (
+                      <pre className="text-xs font-mono text-slate-700 whitespace-pre-wrap bg-white border border-slate-200 rounded-lg p-3">
+                        {note.content}
+                      </pre>
+                    )}
                   </div>
 
-                  <h3 className="text-sm font-bold text-slate-900">{note.title}</h3>
-
-                  {note.content && (
-                    <pre className="text-xs font-mono text-slate-700 whitespace-pre-wrap bg-white border border-slate-200 rounded-lg p-3">
-                      {note.content}
-                    </pre>
-                  )}
+                  <p className="text-[11px] font-mono text-slate-400">
+                    Update:{' '}
+                    {note.updated_at
+                      ? new Date(note.updated_at).toLocaleString('id-ID', {
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                          hour12: false,
+                        })
+                      : '-'}
+                  </p>
                 </div>
-
-                <p className="text-[11px] font-mono text-slate-400">
-                  Update:{' '}
-                  {note.updated_at
-                    ? new Date(note.updated_at).toLocaleString('id-ID', {
-                        dateStyle: 'medium',
-                        timeStyle: 'short',
-                        hour12: false,
-                      })
-                    : '-'}
-                </p>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -566,7 +571,11 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
         isOpen={Boolean(deleteTarget)}
         title="Hapus Catatan?"
         message="Catatan ini akan dihapus permanen dari database."
-        detail={deleteTarget ? `${deleteTarget.title} (${deleteTarget.category || 'Umum'})` : ''}
+        detail={
+          deleteTarget
+            ? `${deleteTarget.judul || deleteTarget.title || ''} (${deleteTarget.category || 'Umum'})`
+            : ''
+        }
         loading={deleting}
         onConfirm={executeDelete}
         onCancel={() => {
