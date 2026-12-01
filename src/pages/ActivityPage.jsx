@@ -10,6 +10,7 @@ import {
   X,
   Loader2,
 } from 'lucide-react';
+import { supabase } from '../config/supabaseClient';
 import {
   createActivity,
   deleteActivity,
@@ -20,27 +21,8 @@ import { formatDateID, getTodayDateString } from '../utils/dateHelper';
 import ConfirmModal from '../components/ConfirmModal';
 
 const DEFAULT_PLANTS = ['Plant 3', 'Plant 1', 'Plant 2', 'Plant 3A'];
-const DEFAULT_DEPARTMENTS = [
-  'Office',
-  'Injection Out',
-  'FGWH In',
-  'FGWH Out',
-  'Delivery',
-  'Exim',
-  'Maintenance',
-  'QC Out',
-  'QC Line',
-];
-const DEFAULT_CATEGORIES = [
-  'Printer',
-  'Hardware',
-  'Software',
-  'Jaringan / LAN',
-  'CCTV',
-  'Scanner / Barcode',
-  'Email / Akun',
-  'Lainnya',
-];
+const DEFAULT_DEPARTMENTS = [];
+const DEFAULT_CATEGORIES = [];
 
 const MONTH_OPTIONS = [
   { value: '01', label: 'Januari' },
@@ -86,8 +68,8 @@ function createEmptyActivityForm() {
     tanggal: today,
     hari: getDayNameID(today),
     plant: 'Plant 3',
-    departemen: 'Office',
-    kategori: 'Hardware',
+    departemen: '',
+    kategori: '',
     pelapor: '',
     deskripsi: '',
     tindakan: '',
@@ -104,12 +86,14 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(createEmptyActivityForm);
 
-  const [customDepartments, setCustomDepartments] = useState([]);
-  const [customCategories, setCustomCategories] = useState([]);
+  const [savedDepartments, setSavedDepartments] = useState([]);
+  const [savedCategories, setSavedCategories] = useState([]);
   const [addingDept, setAddingDept] = useState(false);
   const [newDeptName, setNewDeptName] = useState('');
+  const [savingDept, setSavingDept] = useState(false);
   const [addingCat, setAddingCat] = useState(false);
   const [newCatName, setNewCatName] = useState('');
+  const [savingCat, setSavingCat] = useState(false);
 
   const [filterMode, setFilterMode] = useState('month');
   const [selectedMonth, setSelectedMonth] = useState(todayMonth || '11');
@@ -121,6 +105,40 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
   const [alert, setAlert] = useState({ type: '', text: '' });
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
+
+  const loadMasterOptions = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const [{ data: deptRows, error: deptErr }, { data: catRows, error: catErr }] =
+        await Promise.all([
+          supabase
+            .from('activity_departments')
+            .select('nama_departemen')
+            .eq('user_id', userId)
+            .order('created_at', { ascending: true }),
+          supabase
+            .from('activity_categories')
+            .select('nama_kategori')
+            .eq('user_id', userId)
+            .order('created_at', { ascending: true }),
+        ]);
+
+      if (deptErr) throw deptErr;
+      if (catErr) throw catErr;
+
+      setSavedDepartments(
+        (deptRows || []).map((r) => String(r.nama_departemen || '').trim()).filter(Boolean)
+      );
+      setSavedCategories(
+        (catRows || []).map((r) => String(r.nama_kategori || '').trim()).filter(Boolean)
+      );
+    } catch (err) {
+      setAlert({
+        type: 'error',
+        text: err.message || 'Gagal memuat daftar divisi dan kategori.',
+      });
+    }
+  }, [userId]);
 
   const loadActivities = useCallback(async () => {
     if (!userId) return;
@@ -140,7 +158,8 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
 
   useEffect(() => {
     loadActivities();
-  }, [loadActivities]);
+    loadMasterOptions();
+  }, [loadActivities, loadMasterOptions]);
 
   const plantOptions = useMemo(() => {
     const set = new Set(DEFAULT_PLANTS);
@@ -152,22 +171,16 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
   }, [activities, form.plant]);
 
   const departmentOptions = useMemo(() => {
-    const set = new Set([...DEFAULT_DEPARTMENTS, ...customDepartments]);
+    const set = new Set([...DEFAULT_DEPARTMENTS, ...savedDepartments]);
     if (form.departemen) set.add(form.departemen);
-    activities.forEach((a) => {
-      if (a.departemen) set.add(a.departemen);
-    });
     return Array.from(set);
-  }, [activities, customDepartments, form.departemen]);
+  }, [savedDepartments, form.departemen]);
 
   const categoryOptions = useMemo(() => {
-    const set = new Set([...DEFAULT_CATEGORIES, ...customCategories]);
+    const set = new Set([...DEFAULT_CATEGORIES, ...savedCategories]);
     if (form.kategori) set.add(form.kategori);
-    activities.forEach((a) => {
-      if (a.kategori) set.add(a.kategori);
-    });
     return Array.from(set);
-  }, [activities, customCategories, form.kategori]);
+  }, [savedCategories, form.kategori]);
 
   const yearOptions = useMemo(() => {
     const years = new Set([Number(todayYear) || 2026]);
@@ -219,22 +232,56 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
     }));
   };
 
-  const handleAddDepartment = () => {
+  const handleAddDepartment = async () => {
     const val = newDeptName.trim();
-    if (!val) return;
-    setCustomDepartments((prev) => (prev.includes(val) ? prev : [...prev, val]));
-    setForm((prev) => ({ ...prev, departemen: val }));
-    setNewDeptName('');
-    setAddingDept(false);
+    if (!val || !userId) return;
+    setSavingDept(true);
+    setAlert({ type: '', text: '' });
+    try {
+      if (!savedDepartments.includes(val)) {
+        const { error } = await supabase
+          .from('activity_departments')
+          .insert([{ user_id: userId, nama_departemen: val }]);
+        if (error) throw error;
+        setSavedDepartments((prev) => [...prev, val]);
+      }
+      setForm((prev) => ({ ...prev, departemen: val }));
+      setNewDeptName('');
+      setAddingDept(false);
+    } catch (err) {
+      setAlert({
+        type: 'error',
+        text: err.message || 'Gagal menyimpan divisi baru.',
+      });
+    } finally {
+      setSavingDept(false);
+    }
   };
 
-  const handleAddCategory = () => {
+  const handleAddCategory = async () => {
     const val = newCatName.trim();
-    if (!val) return;
-    setCustomCategories((prev) => (prev.includes(val) ? prev : [...prev, val]));
-    setForm((prev) => ({ ...prev, kategori: val }));
-    setNewCatName('');
-    setAddingCat(false);
+    if (!val || !userId) return;
+    setSavingCat(true);
+    setAlert({ type: '', text: '' });
+    try {
+      if (!savedCategories.includes(val)) {
+        const { error } = await supabase
+          .from('activity_categories')
+          .insert([{ user_id: userId, nama_kategori: val }]);
+        if (error) throw error;
+        setSavedCategories((prev) => [...prev, val]);
+      }
+      setForm((prev) => ({ ...prev, kategori: val }));
+      setNewCatName('');
+      setAddingCat(false);
+    } catch (err) {
+      setAlert({
+        type: 'error',
+        text: err.message || 'Gagal menyimpan kategori baru.',
+      });
+    } finally {
+      setSavingCat(false);
+    }
   };
 
   const resetForm = () => {
@@ -257,8 +304,8 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
         tanggal: form.tanggal,
         hari: form.hari || getDayNameID(form.tanggal),
         plant: form.plant || 'Plant 3',
-        departemen: form.departemen || 'Production',
-        kategori: form.kategori || 'Hardware',
+        departemen: form.departemen.trim(),
+        kategori: form.kategori.trim(),
         pelapor: form.pelapor.trim(),
         deskripsi: form.deskripsi.trim(),
         tindakan: form.tindakan.trim(),
@@ -291,8 +338,8 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
       tanggal: item.tanggal || getTodayDateString(),
       hari: item.hari || getDayNameID(item.tanggal || getTodayDateString()),
       plant: item.plant || 'Plant 3',
-      departemen: item.departemen || 'Production',
-      kategori: item.kategori || 'Hardware',
+      departemen: item.departemen || '',
+      kategori: item.kategori || '',
       pelapor: item.pelapor || '',
       deskripsi: item.deskripsi || '',
       tindakan: item.tindakan || '',
@@ -364,7 +411,7 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
           </style>
         </head>
         <body>
-          <h1>Laporan Aktivitas Harian IT Support</h1>
+          <h1>Laporan Aktivitas Harian IT</h1>
           <div class="meta">
             PT Yasunli Abadi Utama Plastik / Plant 3 | Periode: ${periodText} | Operator: ${userEmail || '-'}
           </div>
@@ -531,10 +578,11 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
                   />
                   <button
                     type="button"
+                    disabled={savingDept}
                     onClick={handleAddDepartment}
-                    className="px-3 py-1.5 text-xs font-semibold bg-teal-700 text-white rounded-lg hover:bg-teal-800 cursor-pointer"
+                    className="px-3 py-1.5 text-xs font-semibold bg-teal-700 text-white rounded-lg hover:bg-teal-800 disabled:bg-teal-500 cursor-pointer"
                   >
-                    Pakai
+                    {savingDept ? '...' : 'Pakai'}
                   </button>
                 </div>
               )}
@@ -576,10 +624,11 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
                   />
                   <button
                     type="button"
+                    disabled={savingCat}
                     onClick={handleAddCategory}
-                    className="px-3 py-1.5 text-xs font-semibold bg-teal-700 text-white rounded-lg hover:bg-teal-800 cursor-pointer"
+                    className="px-3 py-1.5 text-xs font-semibold bg-teal-700 text-white rounded-lg hover:bg-teal-800 disabled:bg-teal-500 cursor-pointer"
                   >
-                    Pakai
+                    {savingCat ? '...' : 'Pakai'}
                   </button>
                 </div>
               )}
