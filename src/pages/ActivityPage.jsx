@@ -7,6 +7,7 @@ import {
   Search,
   Calendar,
   FolderPlus,
+  Settings2,
   X,
   Loader2,
 } from 'lucide-react';
@@ -86,14 +87,21 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(createEmptyActivityForm);
 
-  const [savedDepartments, setSavedDepartments] = useState([]);
-  const [savedCategories, setSavedCategories] = useState([]);
+  // Master divisi & kategori tersimpan di Supabase: [{ id, nama }]
+  const [deptRecords, setDeptRecords] = useState([]);
+  const [catRecords, setCatRecords] = useState([]);
+
   const [addingDept, setAddingDept] = useState(false);
+  const [managingDept, setManagingDept] = useState(false);
   const [newDeptName, setNewDeptName] = useState('');
   const [savingDept, setSavingDept] = useState(false);
+  const [deletingDeptId, setDeletingDeptId] = useState(null);
+
   const [addingCat, setAddingCat] = useState(false);
+  const [managingCat, setManagingCat] = useState(false);
   const [newCatName, setNewCatName] = useState('');
   const [savingCat, setSavingCat] = useState(false);
+  const [deletingCatId, setDeletingCatId] = useState(null);
 
   const [filterMode, setFilterMode] = useState('month');
   const [selectedMonth, setSelectedMonth] = useState(todayMonth || '11');
@@ -113,12 +121,12 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
         await Promise.all([
           supabase
             .from('activity_departments')
-            .select('nama_departemen')
+            .select('id, nama_departemen')
             .eq('user_id', userId)
             .order('created_at', { ascending: true }),
           supabase
             .from('activity_categories')
-            .select('nama_kategori')
+            .select('id, nama_kategori')
             .eq('user_id', userId)
             .order('created_at', { ascending: true }),
         ]);
@@ -126,11 +134,15 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
       if (deptErr) throw deptErr;
       if (catErr) throw catErr;
 
-      setSavedDepartments(
-        (deptRows || []).map((r) => String(r.nama_departemen || '').trim()).filter(Boolean)
+      setDeptRecords(
+        (deptRows || [])
+          .map((r) => ({ id: r.id, nama: String(r.nama_departemen || '').trim() }))
+          .filter((r) => r.nama)
       );
-      setSavedCategories(
-        (catRows || []).map((r) => String(r.nama_kategori || '').trim()).filter(Boolean)
+      setCatRecords(
+        (catRows || [])
+          .map((r) => ({ id: r.id, nama: String(r.nama_kategori || '').trim() }))
+          .filter((r) => r.nama)
       );
     } catch (err) {
       setAlert({
@@ -171,16 +183,22 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
   }, [activities, form.plant]);
 
   const departmentOptions = useMemo(() => {
-    const set = new Set([...DEFAULT_DEPARTMENTS, ...savedDepartments]);
+    const set = new Set([
+      ...DEFAULT_DEPARTMENTS,
+      ...deptRecords.map((d) => d.nama),
+    ]);
     if (form.departemen) set.add(form.departemen);
     return Array.from(set);
-  }, [savedDepartments, form.departemen]);
+  }, [deptRecords, form.departemen]);
 
   const categoryOptions = useMemo(() => {
-    const set = new Set([...DEFAULT_CATEGORIES, ...savedCategories]);
+    const set = new Set([
+      ...DEFAULT_CATEGORIES,
+      ...catRecords.map((c) => c.nama),
+    ]);
     if (form.kategori) set.add(form.kategori);
     return Array.from(set);
-  }, [savedCategories, form.kategori]);
+  }, [catRecords, form.kategori]);
 
   const yearOptions = useMemo(() => {
     const years = new Set([Number(todayYear) || 2026]);
@@ -238,14 +256,22 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
     setSavingDept(true);
     setAlert({ type: '', text: '' });
     try {
-      if (!savedDepartments.includes(val)) {
-        const { error } = await supabase
+      const existing = deptRecords.find(
+        (d) => d.nama.toLowerCase() === val.toLowerCase()
+      );
+      if (!existing) {
+        const { data, error } = await supabase
           .from('activity_departments')
-          .insert([{ user_id: userId, nama_departemen: val }]);
+          .insert([{ user_id: userId, nama_departemen: val }])
+          .select('id, nama_departemen')
+          .single();
         if (error) throw error;
-        setSavedDepartments((prev) => [...prev, val]);
+        setDeptRecords((prev) => [
+          ...prev,
+          { id: data.id, nama: String(data.nama_departemen || val).trim() },
+        ]);
       }
-      setForm((prev) => ({ ...prev, departemen: val }));
+      setForm((prev) => ({ ...prev, departemen: existing ? existing.nama : val }));
       setNewDeptName('');
       setAddingDept(false);
     } catch (err) {
@@ -258,20 +284,55 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
     }
   };
 
+  const handleDeleteDepartment = async (dept) => {
+    if (!dept?.id || !userId) return;
+    setDeletingDeptId(dept.id);
+    setAlert({ type: '', text: '' });
+    try {
+      const { error } = await supabase
+        .from('activity_departments')
+        .delete()
+        .eq('id', dept.id)
+        .eq('user_id', userId);
+      if (error) throw error;
+
+      setDeptRecords((prev) => prev.filter((item) => item.id !== dept.id));
+      if (form.departemen === dept.nama) {
+        setForm((prev) => ({ ...prev, departemen: '' }));
+      }
+      setAlert({ type: 'success', text: `Divisi "${dept.nama}" dihapus.` });
+    } catch (err) {
+      setAlert({
+        type: 'error',
+        text: err.message || 'Gagal menghapus divisi.',
+      });
+    } finally {
+      setDeletingDeptId(null);
+    }
+  };
+
   const handleAddCategory = async () => {
     const val = newCatName.trim();
     if (!val || !userId) return;
     setSavingCat(true);
     setAlert({ type: '', text: '' });
     try {
-      if (!savedCategories.includes(val)) {
-        const { error } = await supabase
+      const existing = catRecords.find(
+        (c) => c.nama.toLowerCase() === val.toLowerCase()
+      );
+      if (!existing) {
+        const { data, error } = await supabase
           .from('activity_categories')
-          .insert([{ user_id: userId, nama_kategori: val }]);
+          .insert([{ user_id: userId, nama_kategori: val }])
+          .select('id, nama_kategori')
+          .single();
         if (error) throw error;
-        setSavedCategories((prev) => [...prev, val]);
+        setCatRecords((prev) => [
+          ...prev,
+          { id: data.id, nama: String(data.nama_kategori || val).trim() },
+        ]);
       }
-      setForm((prev) => ({ ...prev, kategori: val }));
+      setForm((prev) => ({ ...prev, kategori: existing ? existing.nama : val }));
       setNewCatName('');
       setAddingCat(false);
     } catch (err) {
@@ -281,6 +342,33 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
       });
     } finally {
       setSavingCat(false);
+    }
+  };
+
+  const handleDeleteCategory = async (cat) => {
+    if (!cat?.id || !userId) return;
+    setDeletingCatId(cat.id);
+    setAlert({ type: '', text: '' });
+    try {
+      const { error } = await supabase
+        .from('activity_categories')
+        .delete()
+        .eq('id', cat.id)
+        .eq('user_id', userId);
+      if (error) throw error;
+
+      setCatRecords((prev) => prev.filter((item) => item.id !== cat.id));
+      if (form.kategori === cat.nama) {
+        setForm((prev) => ({ ...prev, kategori: '' }));
+      }
+      setAlert({ type: 'success', text: `Kategori "${cat.nama}" dihapus.` });
+    } catch (err) {
+      setAlert({
+        type: 'error',
+        text: err.message || 'Gagal menghapus kategori.',
+      });
+    } finally {
+      setDeletingCatId(null);
     }
   };
 
@@ -542,20 +630,38 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Departemen / Divisi */}
             <div>
-              <div className="flex items-center justify-between mb-1">
+              <div className="flex items-center justify-between gap-2 mb-1">
                 <label className="text-xs font-semibold text-slate-700">
                   Departemen / Divisi
                 </label>
-                <button
-                  type="button"
-                  onClick={() => setAddingDept((v) => !v)}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-900 cursor-pointer"
-                >
-                  <FolderPlus className="w-3.5 h-3.5" />
-                  <span>Tambah Divisi</span>
-                </button>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddingDept((v) => !v);
+                      setManagingDept(false);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-900 cursor-pointer"
+                  >
+                    <FolderPlus className="w-3.5 h-3.5" />
+                    <span>Tambah</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManagingDept((v) => !v);
+                      setAddingDept(false);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                  >
+                    <Settings2 className="w-3.5 h-3.5" />
+                    <span>Kelola ({deptRecords.length})</span>
+                  </button>
+                </div>
               </div>
+
               <select
                 value={form.departemen}
                 onChange={(e) => setForm({ ...form, departemen: e.target.value })}
@@ -567,12 +673,19 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
                   </option>
                 ))}
               </select>
+
               {addingDept && (
                 <div className="mt-2 flex gap-2">
                   <input
                     type="text"
                     value={newDeptName}
                     onChange={(e) => setNewDeptName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddDepartment();
+                      }
+                    }}
                     placeholder="Nama divisi baru..."
                     className="flex-1 px-3 py-1.5 text-xs border border-teal-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
                   />
@@ -586,22 +699,84 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
                   </button>
                 </div>
               )}
+
+              {managingDept && (
+                <div className="mt-2 p-2.5 bg-slate-50 border border-slate-200 rounded-lg space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
+                    <span>DAFTAR DIVISI TERSIMPAN</span>
+                    <button
+                      type="button"
+                      onClick={() => setManagingDept(false)}
+                      className="text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                  {deptRecords.length === 0 ? (
+                    <p className="text-xs text-slate-400 py-1">
+                      Belum ada divisi tersimpan di database.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {deptRecords.map((dept) => (
+                        <span
+                          key={dept.id}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-white border border-slate-300 text-slate-800"
+                        >
+                          <span>{dept.nama}</span>
+                          <button
+                            type="button"
+                            disabled={deletingDeptId === dept.id}
+                            onClick={() => handleDeleteDepartment(dept)}
+                            title={`Hapus ${dept.nama}`}
+                            className="text-slate-400 hover:text-rose-600 disabled:opacity-40 cursor-pointer"
+                          >
+                            {deletingDeptId === dept.id ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3 h-3" />
+                            )}
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
+            {/* Kategori Masalah */}
             <div>
-              <div className="flex items-center justify-between mb-1">
+              <div className="flex items-center justify-between gap-2 mb-1">
                 <label className="text-xs font-semibold text-slate-700">
                   Kategori Masalah
                 </label>
-                <button
-                  type="button"
-                  onClick={() => setAddingCat((v) => !v)}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-900 cursor-pointer"
-                >
-                  <FolderPlus className="w-3.5 h-3.5" />
-                  <span>Tambah Kategori</span>
-                </button>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddingCat((v) => !v);
+                      setManagingCat(false);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-900 cursor-pointer"
+                  >
+                    <FolderPlus className="w-3.5 h-3.5" />
+                    <span>Tambah</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManagingCat((v) => !v);
+                      setAddingCat(false);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                  >
+                    <Settings2 className="w-3.5 h-3.5" />
+                    <span>Kelola ({catRecords.length})</span>
+                  </button>
+                </div>
               </div>
+
               <select
                 value={form.kategori}
                 onChange={(e) => setForm({ ...form, kategori: e.target.value })}
@@ -613,12 +788,19 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
                   </option>
                 ))}
               </select>
+
               {addingCat && (
                 <div className="mt-2 flex gap-2">
                   <input
                     type="text"
                     value={newCatName}
                     onChange={(e) => setNewCatName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddCategory();
+                      }
+                    }}
                     placeholder="Nama kategori baru..."
                     className="flex-1 px-3 py-1.5 text-xs border border-teal-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
                   />
@@ -630,6 +812,50 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
                   >
                     {savingCat ? '...' : 'Pakai'}
                   </button>
+                </div>
+              )}
+
+              {managingCat && (
+                <div className="mt-2 p-2.5 bg-slate-50 border border-slate-200 rounded-lg space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
+                    <span>DAFTAR KATEGORI TERSIMPAN</span>
+                    <button
+                      type="button"
+                      onClick={() => setManagingCat(false)}
+                      className="text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                  {catRecords.length === 0 ? (
+                    <p className="text-xs text-slate-400 py-1">
+                      Belum ada kategori tersimpan di database.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {catRecords.map((cat) => (
+                        <span
+                          key={cat.id}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-white border border-slate-300 text-slate-800"
+                        >
+                          <span>{cat.nama}</span>
+                          <button
+                            type="button"
+                            disabled={deletingCatId === cat.id}
+                            onClick={() => handleDeleteCategory(cat)}
+                            title={`Hapus ${cat.nama}`}
+                            className="text-slate-400 hover:text-rose-600 disabled:opacity-40 cursor-pointer"
+                          >
+                            {deletingCatId === cat.id ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3 h-3" />
+                            )}
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

@@ -9,10 +9,14 @@ import {
   Check,
   Search,
   Pin,
+  Eye,
+  EyeOff,
+  Settings2,
   X,
   Loader2,
   FolderPlus,
 } from 'lucide-react';
+import { supabase } from '../config/supabaseClient';
 import {
   createNote,
   deleteNote,
@@ -21,14 +25,46 @@ import {
 } from '../services/notesService';
 import ConfirmModal from '../components/ConfirmModal';
 
-const DEFAULT_CATEGORIES = [
+const INITIAL_CATEGORIES = [
   'Kredensial / Akun',
   'IP & Jaringan',
   'Panduan IT',
   'Umum',
 ];
 
-function createEmptyNoteForm(defaultCategory = 'Umum') {
+function isSensitiveNote(note) {
+  const cat = String(note?.category || '').toLowerCase();
+  if (
+    cat.includes('kredensial') ||
+    cat.includes('akun') ||
+    cat.includes('sandi') ||
+    cat.includes('password')
+  ) {
+    return true;
+  }
+  const combined = `${note?.judul || note?.title || ''} ${note?.content || ''}`.toLowerCase();
+  return /\b(password|pass|sandi|pin|token|secret|api[_ -]?key)\b/.test(combined);
+}
+
+function maskContentText(text = '') {
+  return String(text)
+    .split('\n')
+    .map((line) => {
+      if (!line.trim()) return '';
+      const colonIdx = line.indexOf(':');
+      if (colonIdx > 0 && colonIdx < 28) {
+        const prefix = line.slice(0, colonIdx + 1);
+        const rest = line.slice(colonIdx + 1).trim();
+        return rest
+          ? `${prefix} ${'•'.repeat(Math.min(Math.max(rest.length, 6), 18))}`
+          : prefix;
+      }
+      return '•'.repeat(Math.min(Math.max(line.trim().length, 8), 24));
+    })
+    .join('\n');
+}
+
+function createEmptyNoteForm(defaultCategory = '') {
   return {
     judul: '',
     category: defaultCategory,
@@ -47,13 +83,19 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
   const [pinError, setPinError] = useState('');
 
   const [notes, setNotes] = useState([]);
+  const [dbCategoryRows, setDbCategoryRows] = useState([]);
+  const [deletedCategories, setDeletedCategories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [editingId, setEditingId] = useState(null);
-  const [form, setForm] = useState(() => createEmptyNoteForm('Kredensial / Akun'));
+  const [form, setForm] = useState(() => createEmptyNoteForm(''));
   const [selectedCategory, setSelectedCategory] = useState('Semua');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedId, setCopiedId] = useState(null);
+  const [revealedIds, setRevealedIds] = useState({});
+  const [revealAllSensitive, setRevealAllSensitive] = useState(false);
+  const [managingCategories, setManagingCategories] = useState(false);
+  const [deletingCategoryName, setDeletingCategoryName] = useState('');
   const [alert, setAlert] = useState({ type: '', text: '' });
 
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -65,6 +107,25 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
       setPinError('');
     }
   }, [hasPin]);
+
+  const loadDbCategories = useCallback(async () => {
+    if (!userId || !unlocked) return;
+    try {
+      const { data, error } = await supabase
+        .from('note_categories')
+        .select('id, nama_kategori')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: true });
+
+      if (error) {
+        setDbCategoryRows([]);
+        return;
+      }
+      setDbCategoryRows(Array.isArray(data) ? data : []);
+    } catch {
+      setDbCategoryRows([]);
+    }
+  }, [userId, unlocked]);
 
   const loadNotes = useCallback(async () => {
     if (!unlocked) return;
@@ -84,17 +145,29 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
 
   useEffect(() => {
     loadNotes();
-  }, [loadNotes]);
+    loadDbCategories();
+  }, [loadNotes, loadDbCategories]);
 
   const categories = useMemo(() => {
-    const set = new Set(DEFAULT_CATEGORIES);
+    const deletedSet = new Set(deletedCategories);
+    const set = new Set(
+      INITIAL_CATEGORIES.filter((cat) => !deletedSet.has(cat))
+    );
+
+    dbCategoryRows.forEach((row) => {
+      const name = String(row?.nama_kategori || '').trim();
+      if (name && !deletedSet.has(name)) set.add(name);
+    });
+
     notes.forEach((n) => {
-      if (n.category && String(n.category).trim()) {
-        set.add(String(n.category).trim());
+      const cat = String(n.category || '').trim();
+      if (cat && !deletedSet.has(cat)) {
+        set.add(cat);
       }
     });
+
     return Array.from(set);
-  }, [notes]);
+  }, [notes, dbCategoryRows, deletedCategories]);
 
   const filteredNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -112,6 +185,84 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
     });
   }, [notes, selectedCategory, searchQuery]);
 
+  const hasSensitiveInList = useMemo(
+    () => filteredNotes.some((n) => isSensitiveNote(n) && Boolean(n.content)),
+    [filteredNotes]
+  );
+
+  const toggleRevealNote = (noteId) => {
+    setRevealedIds((prev) => ({ ...prev, [noteId]: !prev[noteId] }));
+  };
+
+  const handleToggleRevealAll = () => {
+    const next = !revealAllSensitive;
+    setRevealAllSensitive(next);
+    if (!next) {
+      setRevealedIds({});
+    }
+  };
+
+  const handleDeleteCategory = async (categoryName) => {
+    if (!categoryName) return;
+    setDeletingCategoryName(categoryName);
+    setAlert({ type: '', text: '' });
+
+    try {
+      const remainingCategories = categories.filter((c) => c !== categoryName);
+      const fallbackCategory = remainingCategories[0] || '';
+
+      const affectedNotes = notes.filter((n) => n.category === categoryName);
+      for (const note of affectedNotes) {
+        await updateNote(note.id, userId, {
+          judul: note.judul || note.title || '',
+          category: fallbackCategory,
+          content: note.content || '',
+          is_pinned: Boolean(note.is_pinned),
+        });
+      }
+
+      const matchedDbRows = dbCategoryRows.filter(
+        (r) => String(r?.nama_kategori || '').trim() === categoryName
+      );
+      for (const row of matchedDbRows) {
+        if (row?.id && userId) {
+          await supabase
+            .from('note_categories')
+            .delete()
+            .eq('id', row.id)
+            .eq('user_id', userId);
+        }
+      }
+
+      setDeletedCategories((prev) =>
+        prev.includes(categoryName) ? prev : [...prev, categoryName]
+      );
+
+      if (selectedCategory === categoryName) {
+        setSelectedCategory('Semua');
+      }
+      if (form.category === categoryName) {
+        setForm((prev) => ({ ...prev, category: fallbackCategory }));
+      }
+
+      await Promise.all([loadNotes(), loadDbCategories()]);
+      setAlert({
+        type: 'success',
+        text:
+          affectedNotes.length > 0
+            ? `Kategori "${categoryName}" dihapus (${affectedNotes.length} catatan dialihkan ke ${fallbackCategory || 'tanpa kategori'}).`
+            : `Kategori "${categoryName}" dihapus.`,
+      });
+    } catch (err) {
+      setAlert({
+        type: 'error',
+        text: err.message || 'Gagal menghapus kategori.',
+      });
+    } finally {
+      setDeletingCategoryName('');
+    }
+  };
+
   const handleUnlockSubmit = (e) => {
     e.preventDefault();
     if (pinInput.trim() === normalizedPin) {
@@ -128,13 +279,16 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
     setUnlocked(false);
     setPinInput('');
     setPinError('');
+    setRevealedIds({});
+    setRevealAllSensitive(false);
+    setManagingCategories(false);
     setEditingId(null);
-    setForm(createEmptyNoteForm(categories[0] || 'Umum'));
+    setForm(createEmptyNoteForm(''));
   };
 
   const resetForm = () => {
     setEditingId(null);
-    setForm(createEmptyNoteForm(categories[0] || 'Umum'));
+    setForm(createEmptyNoteForm(''));
   };
 
   const handleSubmit = async (e) => {
@@ -143,8 +297,8 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
 
     const finalCategory =
       form.category === '__NEW__'
-        ? form.customCategory.trim() || 'Umum'
-        : form.category.trim() || 'Umum';
+        ? form.customCategory.trim()
+        : form.category.trim();
 
     if (!form.judul.trim()) {
       setAlert({ type: 'error', text: 'Judul catatan wajib diisi.' });
@@ -168,8 +322,30 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
         setAlert({ type: 'success', text: 'Catatan berhasil disimpan.' });
       }
 
+      if (finalCategory) {
+        setDeletedCategories((prev) => prev.filter((c) => c !== finalCategory));
+      }
+
+      if (
+        form.category === '__NEW__' &&
+        finalCategory &&
+        !INITIAL_CATEGORIES.includes(finalCategory) &&
+        userId
+      ) {
+        const existsInDb = dbCategoryRows.some(
+          (r) =>
+            String(r?.nama_kategori || '').trim().toLowerCase() ===
+            finalCategory.toLowerCase()
+        );
+        if (!existsInDb) {
+          await supabase
+            .from('note_categories')
+            .insert([{ user_id: userId, nama_kategori: finalCategory }]);
+        }
+      }
+
       resetForm();
-      await loadNotes();
+      await Promise.all([loadNotes(), loadDbCategories()]);
     } catch (err) {
       setAlert({
         type: 'error',
@@ -184,7 +360,7 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
     setEditingId(note.id);
     setForm({
       judul: note.judul || note.title || '',
-      category: note.category || 'Umum',
+      category: note.category || '',
       customCategory: '',
       content: note.content || '',
       is_pinned: Boolean(note.is_pinned),
@@ -224,7 +400,6 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
     }
   };
 
-  // Layar Kunci PIN Vault
   if (hasPin && !unlocked) {
     return (
       <div className="max-w-md mx-auto mt-6 bg-white border border-slate-300 border-t-4 border-t-amber-500 rounded-xl p-6 text-center space-y-4">
@@ -445,9 +620,40 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
       {/* Daftar Catatan, Filter Kategori & Pencarian */}
       <div className="bg-white border border-slate-300 rounded-xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h2 className="text-sm sm:text-base font-bold text-slate-900">
-            Daftar Catatan (<span className="font-mono">{filteredNotes.length}</span>)
-          </h2>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h2 className="text-sm sm:text-base font-bold text-slate-900">
+              Daftar Catatan (<span className="font-mono">{filteredNotes.length}</span>)
+            </h2>
+
+            {hasSensitiveInList && (
+              <button
+                type="button"
+                onClick={handleToggleRevealAll}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-900 border border-amber-300 hover:bg-amber-100 transition cursor-pointer"
+              >
+                {revealAllSensitive ? (
+                  <>
+                    <EyeOff className="w-3.5 h-3.5" />
+                    <span>Sembunyikan Info Sensitif</span>
+                  </>
+                ) : (
+                  <>
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Tampilkan Info Sensitif</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setManagingCategories((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-300 hover:bg-slate-200 transition cursor-pointer"
+            >
+              <Settings2 className="w-3.5 h-3.5" />
+              <span>Kelola Kategori ({categories.length})</span>
+            </button>
+          </div>
 
           <div className="relative w-full sm:w-64">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -460,6 +666,50 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
             />
           </div>
         </div>
+
+        {managingCategories && (
+          <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+            <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
+              <span>SEMUA KATEGORI (BISA DIHAPUS)</span>
+              <button
+                type="button"
+                onClick={() => setManagingCategories(false)}
+                className="text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+            {categories.length === 0 ? (
+              <p className="text-xs text-slate-400 py-1">
+                Daftar kategori kosong. Pilih &ldquo;+ Kategori Baru...&rdquo; pada form di atas untuk menambah kategori.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {categories.map((cat) => (
+                  <span
+                    key={cat}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-white border border-slate-300 text-slate-800"
+                  >
+                    <span>{cat}</span>
+                    <button
+                      type="button"
+                      disabled={deletingCategoryName === cat}
+                      onClick={() => handleDeleteCategory(cat)}
+                      title={`Hapus kategori ${cat}`}
+                      className="text-slate-400 hover:text-rose-600 disabled:opacity-40 cursor-pointer"
+                    >
+                      {deletingCategoryName === cat ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-3 h-3" />
+                      )}
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           {['Semua', ...categories].map((cat) => (
@@ -490,6 +740,10 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {filteredNotes.map((note) => {
               const noteTitle = note.judul || note.title || '';
+              const sensitive = isSensitiveNote(note);
+              const isRevealed = Boolean(revealedIds[note.id] || revealAllSensitive);
+              const shouldMask = sensitive && !isRevealed && Boolean(note.content);
+
               return (
                 <div
                   key={note.id}
@@ -498,18 +752,39 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="px-2.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-teal-50 text-teal-800 border border-teal-200">
-                          {note.category || 'Umum'}
-                        </span>
+                        {note.category && (
+                          <span className="px-2.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-teal-50 text-teal-800 border border-teal-200">
+                            {note.category}
+                          </span>
+                        )}
                         {note.is_pinned && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-amber-50 text-amber-800 border border-amber-200">
                             <Pin className="w-3 h-3" />
                             <span>PINNED</span>
                           </span>
                         )}
+                        {sensitive && (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-200/80 text-slate-700">
+                            SENSITIF
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">
+                        {sensitive && note.content && (
+                          <button
+                            type="button"
+                            onClick={() => toggleRevealNote(note.id)}
+                            title={isRevealed ? 'Sembunyikan isi' : 'Tampilkan isi'}
+                            className="p-1.5 text-slate-500 hover:text-amber-700 hover:bg-amber-50 rounded-md transition cursor-pointer"
+                          >
+                            {isRevealed ? (
+                              <EyeOff className="w-4 h-4" />
+                            ) : (
+                              <Eye className="w-4 h-4" />
+                            )}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleCopyContent(note)}
@@ -545,7 +820,7 @@ export default function NotesPage({ userId, vaultPin = '', onGoSettings }) {
 
                     {note.content && (
                       <pre className="text-xs font-mono text-slate-700 whitespace-pre-wrap bg-white border border-slate-200 rounded-lg p-3">
-                        {note.content}
+                        {shouldMask ? maskContentText(note.content) : note.content}
                       </pre>
                     )}
                   </div>
