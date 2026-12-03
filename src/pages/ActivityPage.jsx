@@ -20,6 +20,8 @@ import {
 } from '../services/activityService';
 import { formatDateID, getTodayDateString } from '../utils/dateHelper';
 import ConfirmModal from '../components/ConfirmModal';
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
 
 const DEFAULT_PLANTS = ['Plant 3', 'Plant 1', 'Plant 2', 'Plant 3A'];
 const DEFAULT_DEPARTMENTS = [];
@@ -109,6 +111,11 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
   const [startDate, setStartDate] = useState(`${todayYear}-${todayMonth}-01`);
   const [endDate, setEndDate] = useState(todayStr);
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Pengaturan Export PDF: 'today' | 'daily' | 'riwayat'
+  const [exportScope, setExportScope] = useState('today');
+  const [exportDate, setExportDate] = useState(todayStr);
+  const [exportPlant, setExportPlant] = useState('ALL');
 
   const [alert, setAlert] = useState({ type: '', text: '' });
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -241,6 +248,19 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
     endDate,
     searchQuery,
   ]);
+
+  const exportPreviewRows = useMemo(() => {
+    const targetDate =
+      exportScope === 'today' ? getTodayDateString() : exportDate;
+
+    const baseList =
+      exportScope === 'riwayat'
+        ? filteredActivities
+        : activities.filter((item) => String(item.tanggal || '') === targetDate);
+
+    if (exportPlant === 'ALL') return baseList;
+    return baseList.filter((item) => String(item.plant || '') === exportPlant);
+  }, [activities, filteredActivities, exportScope, exportDate, exportPlant]);
 
   const handleDateChange = (nextDate) => {
     setForm((prev) => ({
@@ -456,82 +476,166 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
   };
 
   const handleExportPdf = () => {
+    const activeToday = getTodayDateString();
+    const chosenDate = exportScope === 'today' ? activeToday : exportDate;
+
+    const rawDateForFile =
+      exportScope === 'riwayat' ? activeToday : chosenDate || activeToday;
+    const [yyyy, mm, dd] = String(rawDateForFile).split('-');
+    const formattedFileDate =
+      yyyy && mm && dd ? `${dd}-${mm}-${yyyy}` : activeToday;
+
+    const fileName = `Laporan Aktivitas IT Ghaly_${formattedFileDate}.pdf`;
+
     const periodText =
-      filterMode === 'month'
+      exportScope === 'today'
+        ? `Hari Ini (${formatDateID(activeToday)}, ${getDayNameID(activeToday)})`
+        : exportScope === 'daily'
+        ? `Harian (${formatDateID(chosenDate)}, ${getDayNameID(chosenDate)})`
+        : filterMode === 'month'
         ? `Bulan ${selectedMonth}/${selectedYear}`
         : filterMode === 'year'
         ? `Tahun ${selectedYear}`
         : `${startDate || '-'} s/d ${endDate || '-'}`;
 
-    const rowsHtml = filteredActivities
-      .map(
-        (item, idx) => `
-          <tr>
-            <td>${idx + 1}</td>
-            <td>${formatDateID(item.tanggal)}<br/><small>${item.hari || '-'}</small></td>
-            <td>${item.plant || '-'}</td>
-            <td>${item.departemen || '-'}</td>
-            <td>${item.kategori || '-'}</td>
-            <td>${item.pelapor || '-'}</td>
-            <td>
-              <strong>${item.deskripsi || '-'}</strong>
-              ${item.tindakan ? `<br/><small>Tindakan: ${item.tindakan}</small>` : ''}
-            </td>
-          </tr>
-        `
-      )
-      .join('');
+    const plantLabel = exportPlant === 'ALL' ? 'All Plant' : exportPlant;
+    const printedAt = new Date().toLocaleString('id-ID', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      hour12: false,
+    });
 
-    const html = `
-      <!doctype html>
-      <html>
-        <head>
-          <meta charset="utf-8" />
-          <title>Laporan Aktivitas IT - Plant 3</title>
-          <style>
-            body { font-family: Arial, sans-serif; padding: 24px; color: #0f172a; font-size: 12px; }
-            h1 { font-size: 18px; margin: 0 0 4px; }
-            .meta { color: #475569; font-size: 11px; margin-bottom: 14px; }
-            table { width: 100%; border-collapse: collapse; }
-            th, td { border: 1px solid #cbd5e1; padding: 7px 8px; text-align: left; vertical-align: top; }
-            th { background: #f1f5f9; font-size: 11px; }
-            small { color: #64748b; }
-          </style>
-        </head>
-        <body>
-          <h1>Laporan Aktivitas Harian IT</h1>
-          <div class="meta">
-            PT Yasunli Abadi Utama Plastik / Plant 3 | Periode: ${periodText} | Operator: ${userEmail || '-'}
-          </div>
-          <table>
-            <thead>
-              <tr>
-                <th>No</th>
-                <th>Tanggal & Hari</th>
-                <th>Plant</th>
-                <th>Departemen</th>
-                <th>Kategori</th>
-                <th>Pelapor</th>
-                <th>Deskripsi & Tindakan</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${
-                rowsHtml ||
-                '<tr><td colspan="7" style="text-align:center;">Tidak ada data aktivitas pada periode ini.</td></tr>'
-              }
-            </tbody>
-          </table>
-        </body>
-      </html>
-    `;
+    const doc = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: 'a4',
+    });
 
-    const win = window.open('', '_blank', 'width=960,height=700');
-    if (!win) return;
-    win.document.write(html);
-    win.document.close();
-    win.focus();
-    setTimeout(() => win.print(), 250);
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const marginX = 14;
+
+    // Header Dokumen
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(15, 118, 110);
+    doc.text('LAPORAN AKTIVITAS IT', marginX, 15);
+
+    doc.setFontSize(15);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Rekap Aktivitas Harian', marginX, 21);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.setTextColor(100, 116, 139);
+    doc.text('PT Yasunli Abadi Utama Plastik', marginX, 26);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(15, 23, 42);
+    doc.text(plantLabel, pageWidth - marginX, 18, { align: 'right' });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`Dicetak: ${printedAt}`, pageWidth - marginX, 23, { align: 'right' });
+
+    // Garis pemisah header
+    doc.setDrawColor(15, 118, 110);
+    doc.setLineWidth(0.6);
+    doc.line(marginX, 29, pageWidth - marginX, 29);
+
+    // Baris Ringkasan Metadata
+    doc.setFontSize(9.5);
+    doc.setTextColor(51, 65, 85);
+    doc.text(
+      `Periode: ${periodText}   |   Plant: ${plantLabel}   |   Jumlah: ${exportPreviewRows.length} data   |   Operator: ${userEmail || 'Ghaly'}`,
+      marginX,
+      35
+    );
+
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.3);
+    doc.line(marginX, 38, pageWidth - marginX, 38);
+
+    // Isi Tabel
+    const tableBody =
+      exportPreviewRows.length > 0
+        ? exportPreviewRows.map((item, idx) => [
+            String(idx + 1),
+            `${formatDateID(item.tanggal)}\n${item.hari || '-'}`,
+            item.plant || '-',
+            item.departemen || '-',
+            item.kategori || '-',
+            item.pelapor || '-',
+            `${item.deskripsi || '-'}\nTindakan: ${item.tindakan || '-'}`,
+          ])
+        : [
+            [
+              {
+                content:
+                  'Tidak ada data aktivitas untuk pilihan tanggal dan plant ini.',
+                colSpan: 7,
+                styles: { halign: 'center', textColor: [100, 116, 139] },
+              },
+            ],
+          ];
+
+    autoTable(doc, {
+      startY: 41,
+      margin: { left: marginX, right: marginX, bottom: 16 },
+      head: [
+        [
+          'No',
+          'Tanggal',
+          'Plant',
+          'Departemen',
+          'Kategori',
+          'Pelapor',
+          'Deskripsi & Tindakan',
+        ],
+      ],
+      body: tableBody,
+      theme: 'grid',
+      styles: {
+        font: 'helvetica',
+        fontSize: 8.5,
+        cellPadding: 2.5,
+        textColor: [15, 23, 42],
+        lineColor: [203, 213, 225],
+        lineWidth: 0.2,
+        valign: 'top',
+      },
+      headStyles: {
+        fillColor: [241, 245, 249],
+        textColor: [30, 41, 59],
+        fontStyle: 'bold',
+        fontSize: 8.5,
+      },
+      columnStyles: {
+        0: { cellWidth: 9, halign: 'center' },
+        1: { cellWidth: 23 },
+        2: { cellWidth: 18, textColor: [15, 118, 110], fontStyle: 'bold' },
+        3: { cellWidth: 26 },
+        4: { cellWidth: 22 },
+        5: { cellWidth: 24 },
+        6: { cellWidth: 'auto' },
+      },
+      didDrawPage: (data) => {
+        const pageHeight = doc.internal.pageSize.getHeight();
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(148, 163, 184);
+        doc.text('Catatan operasional IT internal', marginX, pageHeight - 9);
+        doc.text(
+          `Halaman ${data.pageNumber}`,
+          pageWidth - marginX,
+          pageHeight - 9,
+          { align: 'right' }
+        );
+      },
+    });
+
+    doc.save(fileName);
   };
 
   return (
@@ -921,7 +1025,7 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
 
       {/* Riwayat Inputan */}
       <div className="bg-white border border-slate-300 rounded-xl p-5 sm:p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-200">
           <div>
             <h2 className="text-sm sm:text-base font-bold text-slate-900">
               Riwayat Inputan (<span className="font-mono">{filteredActivities.length}</span>)
@@ -931,14 +1035,53 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={handleExportPdf}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg transition cursor-pointer self-start sm:self-auto"
-          >
-            <FileDown className="w-4 h-4" />
-            <span>Export PDF</span>
-          </button>
+          {/* Kontrol Export PDF: Waktu & Plant */}
+          <div className="flex flex-wrap items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg p-2">
+            <select
+              value={exportScope}
+              onChange={(e) => setExportScope(e.target.value)}
+              title="Cakupan waktu export PDF"
+              className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+            >
+              <option value="today">Hari Ini ({formatDateID(todayStr)})</option>
+              <option value="daily">Harian (Pilih Tanggal)</option>
+              <option value="riwayat">Ikuti Filter Riwayat</option>
+            </select>
+
+            {exportScope === 'daily' && (
+              <input
+                type="date"
+                value={exportDate}
+                onChange={(e) => setExportDate(e.target.value)}
+                className="px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+              />
+            )}
+
+            <select
+              value={exportPlant}
+              onChange={(e) => setExportPlant(e.target.value)}
+              title="Filter plant untuk export PDF"
+              className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+            >
+              <option value="ALL">All Plant</option>
+              {plantOptions.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              className="inline-flex items-center justify-center gap-2 px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-md transition cursor-pointer"
+            >
+              <FileDown className="w-4 h-4" />
+              <span>
+                Export PDF (<span className="font-mono">{exportPreviewRows.length}</span>)
+              </span>
+            </button>
+          </div>
         </div>
 
         <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 flex flex-wrap items-center gap-2.5">
