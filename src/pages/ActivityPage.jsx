@@ -11,6 +11,8 @@ import {
   X,
   Loader2,
 } from 'lucide-react';
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import { supabase } from '../config/supabaseClient';
 import {
   createActivity,
@@ -20,8 +22,6 @@ import {
 } from '../services/activityService';
 import { formatDateID, getTodayDateString } from '../utils/dateHelper';
 import ConfirmModal from '../components/ConfirmModal';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
 
 const DEFAULT_PLANTS = ['Plant 3', 'Plant 1', 'Plant 2', 'Plant 3A'];
 const DEFAULT_DEPARTMENTS = [];
@@ -106,7 +106,7 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
   const [deletingCatId, setDeletingCatId] = useState(null);
 
   const [filterMode, setFilterMode] = useState('month');
-  const [selectedMonth, setSelectedMonth] = useState(todayMonth || '11');
+  const [selectedMonth, setSelectedMonth] = useState(todayMonth || '12');
   const [selectedYear, setSelectedYear] = useState(todayYear || '2026');
   const [startDate, setStartDate] = useState(`${todayYear}-${todayMonth}-01`);
   const [endDate, setEndDate] = useState(todayStr);
@@ -206,6 +206,30 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
     if (form.kategori) set.add(form.kategori);
     return Array.from(set);
   }, [catRecords, form.kategori]);
+
+  // Sinkronkan nilai default form dengan opsi pertama yang tampil di dropdown
+  useEffect(() => {
+    if (editingId) return;
+    setForm((prev) => {
+      const nextDept =
+        !prev.departemen && departmentOptions.length > 0
+          ? departmentOptions[0]
+          : prev.departemen;
+      const nextCat =
+        !prev.kategori && categoryOptions.length > 0
+          ? categoryOptions[0]
+          : prev.kategori;
+
+      if (nextDept === prev.departemen && nextCat === prev.kategori) {
+        return prev;
+      }
+      return {
+        ...prev,
+        departemen: nextDept,
+        kategori: nextCat,
+      };
+    });
+  }, [departmentOptions, categoryOptions, editingId]);
 
   const yearOptions = useMemo(() => {
     const years = new Set([Number(todayYear) || 2026]);
@@ -316,9 +340,10 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
         .eq('user_id', userId);
       if (error) throw error;
 
-      setDeptRecords((prev) => prev.filter((item) => item.id !== dept.id));
+      const nextRecords = deptRecords.filter((item) => item.id !== dept.id);
+      setDeptRecords(nextRecords);
       if (form.departemen === dept.nama) {
-        setForm((prev) => ({ ...prev, departemen: '' }));
+        setForm((prev) => ({ ...prev, departemen: nextRecords[0]?.nama || '' }));
       }
       setAlert({ type: 'success', text: `Divisi "${dept.nama}" dihapus.` });
     } catch (err) {
@@ -377,9 +402,10 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
         .eq('user_id', userId);
       if (error) throw error;
 
-      setCatRecords((prev) => prev.filter((item) => item.id !== cat.id));
+      const nextRecords = catRecords.filter((item) => item.id !== cat.id);
+      setCatRecords(nextRecords);
       if (form.kategori === cat.nama) {
-        setForm((prev) => ({ ...prev, kategori: '' }));
+        setForm((prev) => ({ ...prev, kategori: nextRecords[0]?.nama || '' }));
       }
       setAlert({ type: 'success', text: `Kategori "${cat.nama}" dihapus.` });
     } catch (err) {
@@ -394,7 +420,12 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
 
   const resetForm = () => {
     setEditingId(null);
-    setForm(createEmptyActivityForm());
+    const base = createEmptyActivityForm();
+    setForm({
+      ...base,
+      departemen: departmentOptions[0] || '',
+      kategori: categoryOptions[0] || '',
+    });
   };
 
   const handleSubmit = async (e) => {
@@ -412,8 +443,8 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
         tanggal: form.tanggal,
         hari: form.hari || getDayNameID(form.tanggal),
         plant: form.plant || 'Plant 3',
-        departemen: form.departemen.trim(),
-        kategori: form.kategori.trim(),
+        departemen: (form.departemen || departmentOptions[0] || '').trim(),
+        kategori: (form.kategori || categoryOptions[0] || '').trim(),
         pelapor: form.pelapor.trim(),
         deskripsi: form.deskripsi.trim(),
         tindakan: form.tindakan.trim(),
@@ -446,8 +477,8 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
       tanggal: item.tanggal || getTodayDateString(),
       hari: item.hari || getDayNameID(item.tanggal || getTodayDateString()),
       plant: item.plant || 'Plant 3',
-      departemen: item.departemen || '',
-      kategori: item.kategori || '',
+      departemen: item.departemen || departmentOptions[0] || '',
+      kategori: item.kategori || categoryOptions[0] || '',
       pelapor: item.pelapor || '',
       deskripsi: item.deskripsi || '',
       tindakan: item.tindakan || '',
@@ -514,7 +545,6 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
     const pageWidth = doc.internal.pageSize.getWidth();
     const marginX = 14;
 
-    // Header Dokumen
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
     doc.setTextColor(15, 118, 110);
@@ -539,12 +569,10 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
     doc.setTextColor(100, 116, 139);
     doc.text(`Dicetak: ${printedAt}`, pageWidth - marginX, 23, { align: 'right' });
 
-    // Garis pemisah header
     doc.setDrawColor(15, 118, 110);
     doc.setLineWidth(0.6);
     doc.line(marginX, 29, pageWidth - marginX, 29);
 
-    // Baris Ringkasan Metadata
     doc.setFontSize(9.5);
     doc.setTextColor(51, 65, 85);
     doc.text(
@@ -557,7 +585,6 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
     doc.setLineWidth(0.3);
     doc.line(marginX, 38, pageWidth - marginX, 38);
 
-    // Isi Tabel
     const tableBody =
       exportPreviewRows.length > 0
         ? exportPreviewRows.map((item, idx) => [
