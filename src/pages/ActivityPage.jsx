@@ -10,6 +10,8 @@ import {
   Settings2,
   X,
   Loader2,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -26,6 +28,7 @@ import ConfirmModal from '../components/ConfirmModal';
 const DEFAULT_PLANTS = ['Plant 3', 'Plant 1', 'Plant 2', 'Plant 3A'];
 const DEFAULT_DEPARTMENTS = [];
 const DEFAULT_CATEGORIES = [];
+const ROWS_PER_PAGE = 10;
 
 const MONTH_OPTIONS = [
   { value: '01', label: 'Januari' },
@@ -106,11 +109,13 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
   const [deletingCatId, setDeletingCatId] = useState(null);
 
   const [filterMode, setFilterMode] = useState('month');
+  const [selectedPlant, setSelectedPlant] = useState('ALL');
   const [selectedMonth, setSelectedMonth] = useState(todayMonth || '12');
   const [selectedYear, setSelectedYear] = useState(todayYear || '2026');
   const [startDate, setStartDate] = useState(`${todayYear}-${todayMonth}-01`);
   const [endDate, setEndDate] = useState(todayStr);
   const [searchQuery, setSearchQuery] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
 
   // Pengaturan Export PDF: 'today' | 'daily' | 'riwayat'
   const [exportScope, setExportScope] = useState('today');
@@ -243,6 +248,10 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
   const filteredActivities = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return activities.filter((item) => {
+      if (selectedPlant !== 'ALL' && String(item.plant || '') !== selectedPlant) {
+        return false;
+      }
+
       const tgl = String(item.tanggal || '');
       if (filterMode === 'month') {
         if (!tgl.startsWith(`${selectedYear}-${selectedMonth}`)) return false;
@@ -265,6 +274,7 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
     });
   }, [
     activities,
+    selectedPlant,
     filterMode,
     selectedYear,
     selectedMonth,
@@ -272,6 +282,50 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
     endDate,
     searchQuery,
   ]);
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredActivities.length / ROWS_PER_PAGE)
+  );
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [
+    selectedPlant,
+    filterMode,
+    selectedMonth,
+    selectedYear,
+    startDate,
+    endDate,
+    searchQuery,
+  ]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
+  const paginatedActivities = useMemo(() => {
+    const startIdx = (currentPage - 1) * ROWS_PER_PAGE;
+    return filteredActivities.slice(startIdx, startIdx + ROWS_PER_PAGE);
+  }, [filteredActivities, currentPage]);
+
+  const pageNumbers = useMemo(() => {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, idx) => idx + 1);
+    }
+    const pages = new Set([
+      1,
+      totalPages,
+      currentPage - 1,
+      currentPage,
+      currentPage + 1,
+    ]);
+    return Array.from(pages)
+      .filter((p) => p >= 1 && p <= totalPages)
+      .sort((a, b) => a - b);
+  }, [totalPages, currentPage]);
 
   const exportPreviewRows = useMemo(() => {
     const targetDate =
@@ -664,6 +718,15 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
 
     doc.save(fileName);
   };
+
+  const rangeStart =
+    filteredActivities.length === 0
+      ? 0
+      : (currentPage - 1) * ROWS_PER_PAGE + 1;
+  const rangeEnd = Math.min(
+    currentPage * ROWS_PER_PAGE,
+    filteredActivities.length
+  );
 
   return (
     <div className="space-y-5">
@@ -1058,7 +1121,7 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
               Riwayat Inputan (<span className="font-mono">{filteredActivities.length}</span>)
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Filter berdasarkan Bulan, Tahun, atau rentang tanggal Custom.
+              Maksimal {ROWS_PER_PAGE} baris per halaman. Filter berdasarkan Plant, Bulan, Tahun, atau rentang tanggal Custom.
             </p>
           </div>
 
@@ -1116,6 +1179,20 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
             <Calendar className="w-4 h-4 text-teal-700" />
             <span>Filter:</span>
           </span>
+
+          <select
+            value={selectedPlant}
+            onChange={(e) => setSelectedPlant(e.target.value)}
+            title="Filter plant riwayat inputan"
+            className="px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+          >
+            <option value="ALL">All Plant</option>
+            {plantOptions.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
 
           {[
             { id: 'month', label: 'Bulan' },
@@ -1216,77 +1293,149 @@ export default function ActivityPage({ userId, userEmail = '', onDataChange }) {
             Belum ada data aktivitas pada periode atau pencarian ini.
           </div>
         ) : (
-          <div className="overflow-x-auto border border-slate-200 rounded-lg">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-100 border-b border-slate-200 font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-600">
-                  <th className="py-2.5 px-3">Tanggal & Hari</th>
-                  <th className="py-2.5 px-3">Plant</th>
-                  <th className="py-2.5 px-3">Departemen</th>
-                  <th className="py-2.5 px-3">Kategori</th>
-                  <th className="py-2.5 px-3">Pelapor</th>
-                  <th className="py-2.5 px-3">Deskripsi & Tindakan</th>
-                  <th className="py-2.5 px-3 text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {filteredActivities.map((item) => (
-                  <tr key={item.id} className="hover:bg-slate-50/80 align-top">
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <span className="font-mono font-semibold text-slate-900 block">
-                        {formatDateID(item.tanggal)}
-                      </span>
-                      <span className="text-[11px] text-slate-500">{item.hari || '-'}</span>
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <span className="px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-teal-50 text-teal-800 border border-teal-200">
-                        {item.plant || '-'}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-800 font-medium whitespace-nowrap">
-                      {item.departemen || '-'}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-800 font-semibold whitespace-nowrap">
-                      {item.kategori || '-'}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
-                      {item.pelapor || '-'}
-                    </td>
-                    <td className="py-2.5 px-3 min-w-[220px]">
-                      <p className="font-semibold text-slate-900">
-                        {item.deskripsi || '-'}
-                      </p>
-                      {item.tindakan && (
-                        <p className="text-[11px] text-slate-500 mt-0.5">
-                          Tindakan: {item.tindakan}
-                        </p>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleEdit(item)}
-                          title="Edit"
-                          className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 rounded-md transition cursor-pointer"
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(item)}
-                          title="Hapus"
-                          className="p-1.5 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded-md transition cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
+          <>
+            <div className="overflow-x-auto border border-slate-200 rounded-lg">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-100 border-b border-slate-200 font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-600">
+                    <th className="py-2.5 px-3">Tanggal & Hari</th>
+                    <th className="py-2.5 px-3">Plant</th>
+                    <th className="py-2.5 px-3">Departemen</th>
+                    <th className="py-2.5 px-3">Kategori</th>
+                    <th className="py-2.5 px-3">Pelapor</th>
+                    <th className="py-2.5 px-3">Deskripsi & Tindakan</th>
+                    <th className="py-2.5 px-3 text-right">Aksi</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {paginatedActivities.map((item) => (
+                    <tr key={item.id} className="hover:bg-slate-50/80 align-top">
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span className="font-mono font-semibold text-slate-900 block">
+                          {formatDateID(item.tanggal)}
+                        </span>
+                        <span className="text-[11px] text-slate-500">{item.hari || '-'}</span>
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-teal-50 text-teal-800 border border-teal-200">
+                          {item.plant || '-'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-800 font-medium whitespace-nowrap">
+                        {item.departemen || '-'}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-800 font-semibold whitespace-nowrap">
+                        {item.kategori || '-'}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                        {item.pelapor || '-'}
+                      </td>
+                      <td className="py-2.5 px-3 min-w-[220px]">
+                        <p className="font-semibold text-slate-900">
+                          {item.deskripsi || '-'}
+                        </p>
+                        {item.tindakan && (
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            Tindakan: {item.tindakan}
+                          </p>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleEdit(item)}
+                            title="Edit"
+                            className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 rounded-md transition cursor-pointer"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(item)}
+                            title="Hapus"
+                            className="p-1.5 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded-md transition cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Kontrol Pagination (Max 10 baris / halaman) */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 text-xs text-slate-600">
+              <div>
+                Menampilkan{' '}
+                <span className="font-mono font-semibold text-slate-900">
+                  {rangeStart}–{rangeEnd}
+                </span>{' '}
+                dari{' '}
+                <span className="font-mono font-semibold text-slate-900">
+                  {filteredActivities.length}
+                </span>{' '}
+                data (Halaman{' '}
+                <span className="font-mono font-semibold text-slate-900">
+                  {currentPage}
+                </span>{' '}
+                / <span className="font-mono">{totalPages}</span>)
+              </div>
+
+              {totalPages > 1 && (
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={currentPage === 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>Prev</span>
+                  </button>
+
+                  {pageNumbers.map((pageNum, index) => {
+                    const prevNum = pageNumbers[index - 1];
+                    const showEllipsis = prevNum && pageNum - prevNum > 1;
+                    return (
+                      <React.Fragment key={pageNum}>
+                        {showEllipsis && (
+                          <span className="px-1.5 font-mono text-slate-400">
+                            ...
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setCurrentPage(pageNum)}
+                          className={`min-w-[32px] px-2.5 py-1.5 rounded-md font-mono font-semibold transition cursor-pointer ${
+                            currentPage === pageNum
+                              ? 'bg-slate-900 text-white'
+                              : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          {pageNum}
+                        </button>
+                      </React.Fragment>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    disabled={currentPage === totalPages}
+                    onClick={() =>
+                      setCurrentPage((p) => Math.min(totalPages, p + 1))
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                  >
+                    <span>Next</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          </>
         )}
       </div>
 
